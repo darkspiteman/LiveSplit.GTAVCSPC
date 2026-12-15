@@ -1,0 +1,27 @@
+# Generated runs, layouts and local application files
+/local/
+/local-*/
+/LiveSplit-PC/
+/LiveSplit/
+/.test/
+*.lss
+*.lsl
+!/GTA VCS PC - Story 59.lss
+!/GTA VCS PC - NMG 62.lss
+!/GTA VCS PC.lsl
+!/GTA VCS PC - NMG AutoSkip.lsl
+*.cfg
+*.log
+*.exe
+*.dll
+*.pdb
+*.zip
+*.bak
+*.scm
+*.gxt
+*.pyc
+__pycache__/
+.env*
+.vs/
+.vscode/
+Thumbs.db

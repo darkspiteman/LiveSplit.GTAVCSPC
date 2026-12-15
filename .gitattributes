@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.asl text eol=lf
+*.lsl text eol=lf
+*.lss text eol=lf
+*.ps1 text eol=crlf
