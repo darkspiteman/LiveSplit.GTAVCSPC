@@ -1,6 +1,18 @@
 // GTA Vice City Stories, 20th Anniversary Edition (Windows x64, December 2026).
-// Module-relative addresses for gta_vcs.exe. See README.md for the supported hashes.
+// Read just the PE headers until LiveSplit selects a matching memory layout.
+// TimeDateStamp and SizeOfImage are at PE + 8 and PE + 0x50 respectively.
 state("gta_vcs")
+{
+    int peOffset           : 0x3C;
+    ushort originalMachine : 0x124;
+    int originalStamp      : 0x128;
+    int originalSize       : 0x170;
+    ushort fix2Machine     : 0x11C;
+    int fix2Stamp          : 0x120;
+    int fix2Size           : 0x168;
+}
+
+state("gta_vcs", "20th Anniversary PC (14.12.2026)")
 {
     int build        : 0x128;
     int imageSize    : 0x170;
@@ -22,6 +34,29 @@ state("gta_vcs")
     int balloons     : 0xF36A88;
     int jumps        : 0xE6DFE0;
     int rampages     : 0xE6DEE8;
+}
+
+state("gta_vcs", "Fast Fix 2 x64")
+{
+    int build        : 0x120;
+    int imageSize    : 0x168;
+    int mainSize     : 0x198212C;
+    uint clockMs     : 0x1A9F320;
+
+    // ScriptSpace (0x19251A0) + mainSize (0x3CAE3).
+    ushort opcode    : 0x1961C83;
+    string8 name3    : 0x1961C86;
+    string8 name5    : 0x1961C88;
+
+    int attempts     : 0x19C0930;
+    int passed       : 0x19C0934;
+    string8 last     : 0x19C0938;
+    int passTime     : 0x1982144;
+    int attacksWon   : 0x19C0C38;
+
+    int balloons     : 0x1AB13E8;
+    int jumps        : 0x19C0920;
+    int rampages     : 0x19C0828;
 }
 
 startup
@@ -145,15 +180,24 @@ startup
 
 init
 {
-    version = current.build == 0x6B1F8DAC && current.imageSize == 0x186A000
-        ? "20th Anniversary PC (14.12.2026)" : "Unsupported gta_vcs.exe";
+    if (current.peOffset == 0x118 && current.fix2Machine == 0x8664
+        && current.fix2Stamp == 0x6B2233C4 && current.fix2Size == 0x2609000)
+        version = "Fast Fix 2 x64";
+    else if (current.peOffset == 0x120 && current.originalMachine == 0x8664
+        && current.originalStamp == 0x6B1F8DAC && current.originalSize == 0x186A000)
+        version = "20th Anniversary PC (14.12.2026)";
+    else
+        version = "Unsupported gta_vcs.exe";
 }
 
 update
 {
-    // The executable exists during the publisher intro and main menu as well.
-    if (current.build != 0x6B1F8DAC || current.imageSize != 0x186A000
-        || current.mainSize != 0x3CAE3)
+    // An unsupported process stays on the header-only state.
+    bool matched = (version == "Fast Fix 2 x64"
+            && current.build == 0x6B2233C4 && current.imageSize == 0x2609000)
+        || (version == "20th Anniversary PC (14.12.2026)"
+            && current.build == 0x6B1F8DAC && current.imageSize == 0x186A000);
+    if (!matched || current.mainSize != 0x3CAE3)
         return false;
 
     // On restart the clock resets while the previous JER_A1 is still in memory.

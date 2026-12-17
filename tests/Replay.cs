@@ -2,13 +2,17 @@
 // Only the "old" and "current" observations are synthetic.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Dynamic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 using System.Xml;
 using LiveSplit.ASL;
+using LiveSplit.ComponentUtil;
 using LiveSplit.Model;
 using LiveSplit.Model.Comparisons;
 using LiveSplit.Model.RunFactories;
@@ -22,12 +26,15 @@ public static class Replay
     static string project;
     static string source;
     static string[][] missions;
+    static string version = "";
+    static string profile;
     const BindingFlags Members = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
     [STAThread]
     public static int Main(string[] args)
     {
         project = args[1];
+        profile = args[2];
         AppDomain.CurrentDomain.AssemblyResolve += (sender, e) =>
         {
             string name = new AssemblyName(e.Name).Name + ".dll";
@@ -65,9 +72,119 @@ public static class Replay
     {
         var method = (ASLMethod)Field(Field(script, "_methods"), name);
         var fn = typeof(ASLMethod).GetMethod("Call", Members);
-        var args = new object[] {state, script.Vars, "PC", 60.0, Field(settings, "Reader"), old, cur, null};
+        var args = new object[] {state, script.Vars, version, 60.0, Field(settings, "Reader"), old, cur, null};
         var result = fn.Invoke(method, args);
+        if (name == "init") version = (string)args[2];
         return result == null ? name == "update" : (bool)result;
+    }
+
+    static ExpandoObject Probe(ASLState descriptor, byte[] header)
+    {
+        var fields = new ExpandoObject();
+        foreach (var def in descriptor.ValueDefinitions)
+        {
+            int offset = (int)Field(def.Pointer, "_base");
+            object value;
+            if (def.Type == "ushort") value = BitConverter.ToUInt16(header, offset);
+            else if (def.Type == "int") value = BitConverter.ToInt32(header, offset);
+            else throw new Exception("Unexpected header field " + def.Identifier);
+            ((IDictionary<string, object>)fields).Add(def.Identifier, value);
+        }
+        return fields;
+    }
+
+    static Dictionary<string, int> Addresses()
+    {
+        return File.ReadAllLines("addresses.txt").Select(s => s.Split(' '))
+            .ToDictionary(a => a[0], a => Int32.Parse(a[1]));
+    }
+
+    static void CheckBuild(byte[] header)
+    {
+        var all = (Dictionary<string, List<ASLState>>)Field(script, "_states");
+        var states = all["gta_vcs"];
+        var probe = states.Single(s => s.GameVersion == "");
+        var pe = BitConverter.ToInt32(header, 0x3C);
+        string expected = profile == "fix2" ? "Fast Fix 2 x64" : "20th Anniversary PC (14.12.2026)";
+        foreach (int i in new[] {0x3C, pe + 4, pe + 8, pe + 0x50})
+        {
+            var bad = (byte[])header.Clone();
+            bad[i] ^= 1;
+            var rejected = Probe(probe, bad);
+            Call("init", rejected, rejected);
+            Check(version == "Unsupported gta_vcs.exe" && !Call("update", rejected, rejected),
+                "Unknown PE header accepted at " + i);
+        }
+        var input = Probe(probe, header);
+        Call("init", input, input);
+        Check(version == expected, "Wrong selected version: " + version);
+        var layout = states.Single(s => s.GameVersion == version);
+        var addresses = Addresses();
+        Check(layout.ValueDefinitions.Count == addresses.Count, "Incomplete layout");
+        foreach (var def in layout.ValueDefinitions)
+        {
+            string field = def.Identifier;
+            string type = field == "clockMs" ? "uint" : field == "opcode" ? "ushort"
+                : field == "name3" || field == "name5" || field == "last" ? "string8" : "int";
+            Check(def.Type == type && (int)Field(def.Pointer, "_base") == addresses[field],
+                  "Bad field " + version + " / " + field);
+        }
+        Console.WriteLine("OK - {0}: actual PE header, {1} ASL fields and rejected variants",
+            version, addresses.Count);
+    }
+
+    // Exercise LiveSplit's own DoInit, state switch, memory reads and timer
+    // events against a private managed array in this test process.
+    static void CheckConnection(byte[] header)
+    {
+        LoadRun(true);
+        var engine = ASLParser.Parse(source);
+        engine.RunStartup(state);
+        var all = (Dictionary<string, List<ASLState>>)Field(engine, "_states");
+        var states = all["gta_vcs"];
+        var offsets = Addresses();
+        var image = new byte[BitConverter.ToInt32(header, offsets["imageSize"])];
+        header.CopyTo(image, 0);
+        var buffer = GCHandle.Alloc(image, GCHandleType.Pinned);
+        try
+        {
+            foreach (var layout in states)
+                foreach (var def in layout.ValueDefinitions)
+                {
+                    int rva = (int)Field(def.Pointer, "_base");
+                    def.Pointer = new DeepPointer(IntPtr.Add(buffer.AddrOfPinnedObject(), rva));
+                }
+            using (var self = Process.GetCurrentProcess())
+            {
+                all[self.ProcessName] = states;
+                typeof(ASLScript).GetField("_game", Members).SetValue(engine, self);
+                typeof(ASLScript).GetField("_timer", Members).SetValue(engine, timer);
+                typeof(ASLScript).GetProperty("State", Members).SetValue(engine,
+                    states.Single(s => s.GameVersion == ""), null);
+                engine.Update(state);
+                Check(engine.State.GameVersion == version, "LiveSplit selected the wrong state");
+                engine.Update(state);
+                Check(state.CurrentPhase == TimerPhase.NotRunning, "Started in menu");
+                BitConverter.GetBytes(0x3CAE3).CopyTo(image, offsets["mainSize"]);
+                BitConverter.GetBytes(-1).CopyTo(image, offsets["passTime"]);
+                BitConverter.GetBytes((ushort)0x1EA).CopyTo(image, offsets["opcode"]);
+                Encoding.ASCII.GetBytes("JER_A1").CopyTo(image, offsets["name5"]);
+                BitConverter.GetBytes(1).CopyTo(image, offsets["attempts"]);
+                BitConverter.GetBytes(35u).CopyTo(image, offsets["clockMs"]);
+                engine.Update(state);
+                Check(state.CurrentPhase == TimerPhase.Running && state.CurrentSplitIndex == 0,
+                    "LiveSplit missed Soldier");
+                Encoding.ASCII.GetBytes("JER_A01").CopyTo(image, offsets["last"]);
+                BitConverter.GetBytes(1).CopyTo(image, offsets["passed"]);
+                BitConverter.GetBytes(92000).CopyTo(image, offsets["passTime"]);
+                engine.Update(state);
+                engine.Update(state);
+                Check(state.CurrentSplitIndex == 1 && state.CurrentSplit.Name == "Cleaning House",
+                    "LiveSplit missed or duplicated the first split");
+                Console.WriteLine("OK - LiveSplit selected {0}, started and split once", engine.State.GameVersion);
+            }
+        }
+        finally { buffer.Free(); }
     }
 
     static ExpandoObject Copy(ExpandoObject src)
@@ -97,9 +214,12 @@ public static class Replay
         script = ASLParser.Parse(source);
         settings = script.RunStartup(state);
         missions = File.ReadAllLines("events.txt").Select(l => l.Split(' ')).ToArray();
+        var header = File.ReadAllBytes("header.bin");
+        CheckBuild(header);
+        int pe = BitConverter.ToInt32(header, 0x3C);
         dynamic menu = new ExpandoObject();
-        menu.build = 0x6B1F8DAC;
-        menu.imageSize = 0x186A000;
+        menu.build = BitConverter.ToInt32(header, pe + 8);
+        menu.imageSize = BitConverter.ToInt32(header, pe + 0x50);
         menu.mainSize = 0;
         menu.name3 = menu.name5 = menu.last = "";
         menu.opcode = (ushort)0;
@@ -118,6 +238,9 @@ public static class Replay
         dynamic bad = Copy(first);
         bad.build++;
         Check(!Call("update", menu, bad), "Unknown build");
+        bad = Copy(first);
+        bad.mainSize++;
+        Check(!Call("update", menu, bad), "Wrong script size");
         for (int scenario = 0; scenario < 5; scenario++)
         {
             bool nmg = scenario < 2;
@@ -156,6 +279,7 @@ public static class Replay
         Check(Call("split", first, extra), "Rampage");
         Console.WriteLine("OK - menu, version, reload, retries, empire filters and optional events");
         CheckIndividual(first);
+        CheckConnection(header);
     }
 
     static string Row(int i)

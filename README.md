@@ -4,7 +4,9 @@
 
 LiveSplit auto splitter for **GTA Vice City Stories – 20th Anniversary Edition** on Windows x64. Start the timer when *Soldier* initializes, split on completed missions, and finish when the game registers *Last Stand*.
 
-Автосплиттер для ПК-версии GTA Vice City Stories. В комплекте два маршрута, настраиваемые сегменты и автоматический пропуск необязательных захватов. [Инструкция на русском](README.ru.md)
+**Fast Fix 2 and the original December 14 build** use the same ASL file. LiveSplit selects the memory addresses automatically. To update an existing setup, close LiveSplit, replace [LiveSplit.GTAVCSPC.asl](LiveSplit.GTAVCSPC.asl) at the location shown in **Script Path**, then reopen LiveSplit. Keep your saved splits and layouts.
+
+Поддерживаются **Fast Fix 2** и исходная сборка от 14 декабря. Версия определяется автоматически. [Инструкция на русском](README.ru.md)
 
 ## Choose a route
 
@@ -60,19 +62,24 @@ With **Custom route** off, the standard mode supports strict route order, splitt
 
 ## Compatibility and tests
 
-The script checks the executable build stamp, image size and main script size. Unknown builds are ignored. These are the SHA-256 hashes of the tested PC build.
+With the game running, check **Edit Layout → Scriptable Auto Splitter → Game Version**. You should see `Fast Fix 2 x64` or `20th Anniversary PC (14.12.2026)`. If you see `Unsupported gta_vcs.exe`, check the game build and ASL path. The script reads only the executable header until the architecture, header location, build stamp and image size match. It also checks the main script size before processing events. The x86 port is unsupported.
 
 | File | SHA-256 |
 |---|---|
-| `gta_vcs.exe` | `D16A43D5110F569F1C2B01DABA7B0921E146A375D97525AE03C8C08F562FC947` |
-| `Data/main.scm` | `2C0B42DD2B9069AC5D781A4EB2D4AF5A6BB542237F538C3FF7F3DBC8A4697369` |
+| Fast Fix 2 · `gta_vcs.exe` | `E8805D4FBB57817C6F020E9368E079344EAE70D9C0323878696F123D7B4F88B7` |
+| December 14 · `gta_vcs.exe` | `D16A43D5110F569F1C2B01DABA7B0921E146A375D97525AE03C8C08F562FC947` |
+| Both versions · `Data/main.scm` | `2C0B42DD2B9069AC5D781A4EB2D4AF5A6BB542237F538C3FF7F3DBC8A4697369` |
 
-The PC start and the first mission split have been observed in a live run. Full routes, per-segment settings and AutoSkip have been tested with simulated events through LiveSplit. A full live playthrough and live takeover timing are still unverified.
+The optional Contact Fix 1.0 and Wreck Sink 1.0 builds retain the original addresses. Wreck Sink 1.1 for Fast Fix 2 retains the Fast Fix 2 addresses. The auto splitter requires no patches. Use the versions allowed by your category.
+
+The original PC start and first split were verified in gameplay. Both builds passed offline checks using actual executable headers and addresses derived from game code. The tests exercise LiveSplit's state selection, auto-start, splits, both routes, custom settings and AutoSkip using simulated gameplay. Fast Fix 2 still needs an in-game run. A complete run and live takeovers remain unverified on both builds.
 
 To run the offline tests on Windows, use Python 3.10+, .NET Framework 4.8 and your own game and LiveSplit directories. Replace the two example paths below. The tests read the game files, compile the ASL, exercise the timer and round-trip the settings without launching the game.
 
 ```powershell
 python tests/verify.py --game ".\Game" --livesplit ".\LiveSplit"
 ```
+
+To test two executable files against the same game data, append `--exe ".\Game\gta_vcs.exe" --exe ".\Backup\gta_vcs.exe"`. The offline verifier checks full SHA-256 hashes. It accepts both releases and the specific patch variants listed in [the test code](tests/verify.py).
 
 The [PPSSPP auto splitter by FivEawE](https://github.com/FivEawE/AutoSplitterGTAVCS) inspired the categories and options. This implementation uses the Windows port's own events and memory addresses. See also the [LiveSplit ASL documentation](https://github.com/LiveSplit/LiveSplit.AutoSplitters).
